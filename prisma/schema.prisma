@@ -1,0 +1,80 @@
+// Prisma schema for QueueCTL
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Client entity - represents API consumers
+model Client {
+  id        String   @id @default(cuid())
+  name      String
+  apiKey    String   @unique
+  createdAt DateTime @default(now())
+  
+  jobs      Job[]
+
+  @@map("Client")
+}
+
+// Job entity - represents queued tasks
+model Job {
+  id              String      @id @default(cuid())
+  clientId        String
+  payload         Json        @default("{}")
+  status          JobStatus   @default(queued)
+  priority        Int         @default(0)
+  runAt           DateTime    @default(now())
+  attempts        Int         @default(0)
+  maxAttempts     Int         @default(3)
+  lastError       String?
+  idempotencyKey  String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  
+  client          Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  logs            JobLog[]
+
+  // Composite index for efficient job selection by dispatcher
+  @@index([clientId, status])
+  @@index([status, runAt, priority, createdAt])
+  @@index([runAt])
+  
+  // Partial unique index for idempotency - only when idempotencyKey is not null
+  @@unique([clientId, idempotencyKey], name: "unique_client_idempotency")
+  
+  @@map("Job")
+}
+
+// Job status enum
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+  dead
+}
+
+// JobLog entity - audit trail for job processing
+model JobLog {
+  id        String      @id @default(cuid())
+  jobId     String
+  level     LogLevel
+  message   String
+  meta      Json?       @default("{}")
+  createdAt DateTime    @default(now())
+  
+  job       Job         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@map("JobLog")
+}
+
+// Log level enum
+enum LogLevel {
+  info
+  error
+}

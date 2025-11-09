@@ -1,0 +1,79 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: queuectl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: queuectl
+      POSTGRES_PASSWORD: queuectl123
+      POSTGRES_DB: queuectl
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queuectl"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - queuectl-network
+
+  app:
+    build:
+      context: .
+      dockerfile: ${DOCKERFILE:-Dockerfile.dev}
+    container_name: queuectl-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://queuectl:queuectl123@db:5432/queuectl?schema=public
+      PORT: 3000
+      NODE_ENV: ${NODE_ENV:-development}
+      DISPATCH_INTERVAL_MS: ${DISPATCH_INTERVAL_MS:-300}
+      BACKOFF_BASE_MS: ${BACKOFF_BASE_MS:-1000}
+      MAX_CONCURRENCY: ${MAX_CONCURRENCY:-10}
+      PROCESS_MIN_DELAY_MS: ${PROCESS_MIN_DELAY_MS:-1000}
+      PROCESS_MAX_DELAY_MS: ${PROCESS_MAX_DELAY_MS:-3000}
+      PROCESS_FAILURE_RATE: ${PROCESS_FAILURE_RATE:-0.2}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+      - ./tests:/app/tests
+      - /app/node_modules
+    networks:
+      - queuectl-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/v1/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 40s
+
+  # Optional: Adminer for database management
+  adminer:
+    image: adminer:latest
+    container_name: queuectl-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      - db
+    networks:
+      - queuectl-network
+    profiles:
+      - tools
+
+volumes:
+  postgres_data:
+
+networks:
+  queuectl-network:
+    driver: bridge
